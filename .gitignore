@@ -1,0 +1,10 @@
+data/iocs/*.stix2
+!data/iocs/sample_test.stix2
+fixtures/sample_backup/
+reports/
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/

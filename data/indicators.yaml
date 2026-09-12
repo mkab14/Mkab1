@@ -1,0 +1,57 @@
+# Mirror of https://github.com/mvt-project/mvt-indicators/blob/main/indicators.yaml
+# Used as the default catalog when downloading public spyware IOCs.
+indicators:
+  - type: github
+    name: NSO Group Pegasus Indicators of Compromise
+    sources:
+      - Amnesty International
+    references:
+      - https://www.amnesty.org/en/latest/research/2021/07/forensic-methodology-report-how-to-catch-nso-groups-pegasus/
+    github:
+      owner: AmnestyTech
+      repo: investigations
+      branch: master
+      path: 2021-07-18_nso/pegasus.stix2
+
+  - type: github
+    name: Predator Spyware Indicators of Compromise
+    sources:
+      - Meta
+      - Amnesty International
+      - Citizen Lab
+      - Cisco
+      - Inside Story
+      - iVerify
+    references:
+      - https://citizenlab.ca/2021/12/pegasus-vs-predator-dissidents-doubly-infected-iphone-reveals-cytrox-mercenary-spyware/
+    github:
+      owner: mvt-project
+      repo: mvt-indicators
+      branch: main
+      path: intellexa_predator/predator.stix2
+
+  - type: github
+    name: RCS Lab Spyware Indicators of Compromise
+    sources:
+      - Google
+      - Lookout
+    references:
+      - https://blog.google/threat-analysis-group/italian-spyware-vendor-targets-users-in-italy-and-kazakhstan/
+    github:
+      owner: mvt-project
+      repo: mvt-indicators
+      branch: main
+      path: 2022-06-23_rcs_lab/rcs.stix2
+
+  - type: github
+    name: Stalkerware Indicators of Compromise
+    sources:
+      - ECHAP
+    references:
+      - https://github.com/AssoEchap/stalkerware-indicators
+    github:
+      owner: AssoEchap
+      repo: stalkerware-indicators
+      branch: master
+      path: generated/stalkerware.stix2
+
