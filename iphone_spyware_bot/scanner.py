@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import plistlib
 import re
+import shutil
 import sqlite3
+import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .iocs import Indicator, IndicatorSet
 
@@ -49,15 +52,76 @@ def _find_manifest_db(backup: Path) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+@contextmanager
+def _open_sqlite(path: Path) -> Iterator[sqlite3.Connection]:
+    """Open a SQLite DB, with macOS TCC-friendly fallbacks.
+
+    On macOS, reading MobileSync backups from Terminal often fails with
+    ``authorization denied`` unless Full Disk Access is granted — or when
+    opening via URI mode. Fall back to a temp copy when needed.
+    """
+    errors: list[str] = []
+
+    # 1) Direct open (works when FDA is granted / non-macOS)
+    try:
+        conn = sqlite3.connect(str(path))
+        try:
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            yield conn
+            return
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        errors.append(f"direct: {exc}")
+
+    # 2) URI read-only
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            yield conn
+            return
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        errors.append(f"uri-ro: {exc}")
+
+    # 3) Copy to temp (bypasses some TCC / lock issues)
+    tmp_dir = tempfile.mkdtemp(prefix="iphone_spyware_bot_")
+    try:
+        tmp_db = Path(tmp_dir) / path.name
+        shutil.copy2(path, tmp_db)
+        # Also copy WAL/SHM sidecars if present
+        for suffix in ("-wal", "-shm"):
+            side = Path(str(path) + suffix)
+            if side.is_file():
+                shutil.copy2(side, Path(str(tmp_db) + suffix))
+        conn = sqlite3.connect(str(tmp_db))
+        try:
+            yield conn
+            return
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error) as exc:
+        errors.append(f"temp-copy: {exc}")
+        hint = (
+            "macOS חסם גישה לגיבוי. העניקו Full Disk Access ל-Terminal:\n"
+            "  הגדרות מערכת → פרטיות ואבטחה → Full Disk Access → הפעילו Terminal\n"
+            "ואז סגרו ופתחו מחדש את Terminal."
+        )
+        raise sqlite3.DatabaseError(
+            f"לא ניתן לפתוח {path.name} ({'; '.join(errors)}).\n{hint}"
+        ) from None
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _iter_manifest_files(manifest_db: Path) -> list[tuple[str, str, str]]:
     """Return list of (file_id, domain, relative_path)."""
-    conn = sqlite3.connect(f"file:{manifest_db}?mode=ro", uri=True)
-    try:
+    with _open_sqlite(manifest_db) as conn:
         rows = conn.execute(
             "SELECT fileID, domain, relativePath FROM Files WHERE relativePath IS NOT NULL"
         ).fetchall()
-    finally:
-        conn.close()
     return [(r[0], r[1] or "", r[2] or "") for r in rows]
 
 
@@ -84,29 +148,28 @@ def _read_text_blob(path: Path, limit: int = 8_000_000) -> str:
 def _extract_sqlite_text(path: Path) -> str:
     chunks: list[str] = []
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    except sqlite3.Error:
+        with _open_sqlite(path) as conn:
+            tables = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            ]
+            for table in tables:
+                try:
+                    rows = conn.execute(
+                        f'SELECT * FROM "{table}" LIMIT 5000'
+                    ).fetchall()
+                except sqlite3.Error:
+                    continue
+                for row in rows:
+                    for cell in row:
+                        if isinstance(cell, str) and cell.strip():
+                            chunks.append(cell)
+                        elif isinstance(cell, bytes):
+                            chunks.append(cell.decode("utf-8", errors="ignore"))
+    except (OSError, sqlite3.Error):
         return _read_text_blob(path)
-    try:
-        tables = [
-            r[0]
-            for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        ]
-        for table in tables:
-            try:
-                rows = conn.execute(f'SELECT * FROM "{table}" LIMIT 5000').fetchall()
-            except sqlite3.Error:
-                continue
-            for row in rows:
-                for cell in row:
-                    if isinstance(cell, str) and cell.strip():
-                        chunks.append(cell)
-                    elif isinstance(cell, bytes):
-                        chunks.append(cell.decode("utf-8", errors="ignore"))
-    finally:
-        conn.close()
     return "\n".join(chunks)
 
 
