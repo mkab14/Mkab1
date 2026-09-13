@@ -2,6 +2,7 @@ data/iocs/*.stix2
 !data/iocs/sample_test.stix2
 fixtures/sample_backup/
 reports/
+decrypted_backup/
 __pycache__/
 *.pyc
 .venv/

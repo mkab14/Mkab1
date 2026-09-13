@@ -50,6 +50,23 @@ python3 -m iphone_spyware_bot download-iocs
 python3 -m iphone_spyware_bot scan /path/to/Backup/<UDID> -o ./reports
 ```
 
+### גיבוי מוצפן — פיענוח ואז סריקה
+
+```bash
+pip3 install --user mvt
+export PATH="$HOME/Library/Python/3.9/bin:$PATH"   # אם mvt-ios לא נמצא
+
+cd ~/Mkab1
+git pull
+python3 -m iphone_spyware_bot decrypt \
+  "/Users/meidancabessa/Library/Application Support/MobileSync/Backup/00008150-001E1D800A63401C" \
+  -d ./decrypted_backup \
+  --scan
+```
+
+הסיסמה תוזן במסוף (לא נשמרת בדוח).  
+לחלופין: ב-Finder בטלו זמנית "Encrypt local backup", צרו גיבוי חדש, וסרקו אותו.
+
 ## איך יוצרים גיבוי
 
 1. חברו את האייפון למחשב

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .decrypt import decrypt_backup
 from .iocs import download_public_iocs, load_iocs
 from .scanner import format_report_he, scan_backup
 
@@ -16,6 +17,7 @@ DEFAULT_CATALOG = ROOT / "data" / "indicators.yaml"
 DEFAULT_HEURISTICS = ROOT / "data" / "heuristics.json"
 DEFAULT_IOC_DIR = ROOT / "data" / "iocs"
 DEFAULT_REPORT_DIR = ROOT / "reports"
+DEFAULT_DECRYPTED_DIR = ROOT / "decrypted_backup"
 
 
 def _load_heuristics() -> dict:
@@ -45,8 +47,8 @@ Apple לא מאפשרת לאפליקציה לסרוק את כל האייפון �
 
   1. חברו את האייפון למחשב
   2. ב-macOS Finder (או iTunes ב-Windows): צרו גיבוי מקומי
-  3. מומלץ גיבוי לא מוצפן לסריקה, או לפענח גיבוי מוצפן
-  4. העבירו את תיקיית הגיבוי (שם = UDID) לבוט הזה
+  3. אם הגיבוי מוצפן — פענחו אותו (פקודה: decrypt) או צרו גיבוי לא מוצפן
+  4. סרקו את תיקיית הגיבוי (שם = UDID)
   5. הבוט משווה מול IOCs ציבוריים של Pegasus / Predator ועוד
 
 מיקום גיבויים נפוץ:
@@ -73,6 +75,28 @@ def cmd_download_iocs(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_decrypt(args: argparse.Namespace) -> int:
+    backup = Path(args.backup)
+    dest = Path(args.destination)
+    try:
+        decrypt_backup(backup, dest, password=args.password)
+    except Exception as exc:  # noqa: BLE001 — surface clean error to end user
+        print(f"שגיאה: {exc}")
+        return 1
+    print()
+    print("עכשיו סרקו את התיקייה המפוענחת:")
+    print(f'  python3 -m iphone_spyware_bot scan "{dest}" -o ./reports')
+    if args.scan:
+        ns = argparse.Namespace(
+            backup=str(dest),
+            iocs=str(DEFAULT_IOC_DIR),
+            catalog=str(DEFAULT_CATALOG),
+            output=str(DEFAULT_REPORT_DIR),
+        )
+        return cmd_scan(ns)
+    return 0
+
+
 def cmd_scan(args: argparse.Namespace) -> int:
     backup = Path(args.backup)
     ioc_dir = Path(args.iocs)
@@ -82,7 +106,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         download_public_iocs(Path(args.catalog), ioc_dir)
         stix_files = sorted(ioc_dir.glob("*.stix2")) + sorted(ioc_dir.glob("*.json"))
     if not stix_files:
-        print("שגיאה: לא נמצאו IOCs. נסו: python -m iphone_spyware_bot download-iocs")
+        print("שגיאה: לא נמצאו IOCs. נסו: python3 -m iphone_spyware_bot download-iocs")
         return 1
 
     iocs = load_iocs(stix_files)
@@ -126,8 +150,9 @@ def cmd_interactive(_: argparse.Namespace) -> int:
         print("תפריט:")
         print("  1) הורדת אינדיקטורים ציבוריים (Pegasus / Predator / ...)")
         print("  2) סריקת תיקיית גיבוי")
-        print("  3) הסבר קצר")
-        print("  4) יציאה")
+        print("  3) פיענוח גיבוי מוצפן")
+        print("  4) הסבר קצר")
+        print("  5) יציאה")
         choice = input("בחירה: ").strip()
         if choice == "1":
             ns = argparse.Namespace(
@@ -149,8 +174,20 @@ def cmd_interactive(_: argparse.Namespace) -> int:
             )
             cmd_scan(ns)
         elif choice == "3":
+            path = input("נתיב לגיבוי המוצפן (UDID): ").strip().strip("'\"")
+            if not path:
+                print("לא הוזן נתיב.")
+                continue
+            ns = argparse.Namespace(
+                backup=path,
+                destination=str(DEFAULT_DECRYPTED_DIR),
+                password=None,
+                scan=True,
+            )
+            cmd_decrypt(ns)
+        elif choice == "4":
             _print_howto()
-        elif choice in {"4", "q", "יציאה"}:
+        elif choice in {"5", "q", "יציאה"}:
             print("להתראות. שמרו על עצמכם.")
             return 0
         else:
@@ -178,6 +215,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--catalog", default=str(DEFAULT_CATALOG))
     p_scan.add_argument("--output", "-o", default=str(DEFAULT_REPORT_DIR))
     p_scan.set_defaults(func=cmd_scan)
+
+    p_dec = sub.add_parser("decrypt", help="פיענוח גיבוי מוצפן (דורש mvt)")
+    p_dec.add_argument("backup", help="נתיב לגיבוי מוצפן (UDID)")
+    p_dec.add_argument(
+        "-d",
+        "--destination",
+        default=str(DEFAULT_DECRYPTED_DIR),
+        help="תיקיית יעד לגיבוי המפוענח",
+    )
+    p_dec.add_argument(
+        "-p",
+        "--password",
+        default=None,
+        help="סיסמת גיבוי (עדיף להזין באינטראקטיבי)",
+    )
+    p_dec.add_argument(
+        "--scan",
+        action="store_true",
+        help="אחרי פיענוח — סרוק מיד",
+    )
+    p_dec.set_defaults(func=cmd_decrypt)
 
     p_i = sub.add_parser("interactive", help="מצב בוט אינטראקטיבי")
     p_i.set_defaults(func=cmd_interactive)
