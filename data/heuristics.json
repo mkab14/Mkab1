@@ -1,0 +1,25 @@
+{
+  "suspicious_profile_keywords": [
+    "mdm",
+    "mobile device management",
+    "supervision",
+    "remote management",
+    "payloadtype",
+    "com.apple.mdm"
+  ],
+  "interesting_backup_paths": [
+    "Library/SMS/sms.db",
+    "Library/Safari/History.db",
+    "Library/Safari/BrowserState.db",
+    "Library/Caches/locationd/clients.plist",
+    "Library/ConfigurationProfiles",
+    "Library/Preferences/com.apple.preferences.network.plist",
+    "Library/Preferences/com.apple.commcenter.calls.plist"
+  ],
+  "notes_he": [
+    "אין אפשרות לסרוק אייפון 'חי' כמו אנטי-וירוס רגיל בגלל ארגז החול של Apple.",
+    "הסריקה מתבססת על גיבוי מפוענח (Finder/iTunes) מול אינדיקטורים ציבוריים ידועים.",
+    "תוצאה נקייה לא מוכיחה שהמכשיר בטוח — רוגלות מתקדמות משתמשות גם באינדיקטורים סודיים.",
+    "אם יש חשד ממשי, פנו ל-Access Now Digital Security Helpline או למעבדת האבטחה של Amnesty."
+  ]
+}
