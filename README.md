@@ -11,7 +11,20 @@
 3. מחפש דומיינים, אימיילים, שמות תהליכים/קבצים חשודים ופרופילי MDM
 4. מפיק דוח בעברית
 
-## התקנה
+## הרצה מהירה על Mac (מקומי)
+
+```bash
+git clone https://github.com/mkab14/Mkab1.git
+cd Mkab1
+git checkout cursor/iphone-spyware-scanner-35f9
+chmod +x scripts/run_on_mac.sh
+./scripts/run_on_mac.sh
+```
+
+הסקריפט מתקין תלויות, מוריד IOCs, מוצא גיבוי תחת  
+`~/Library/Application Support/MobileSync/Backup/` וסורק אותו.
+
+## התקנה ידנית
 
 ```bash
 pip3 install -r requirements.txt
