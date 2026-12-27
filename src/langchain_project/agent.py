@@ -1,6 +1,4 @@
 import os
-from functools import cache
-from pathlib import Path
 from typing import Literal
 
 from langchain.agents import create_agent
@@ -8,8 +6,6 @@ from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.chat_models import init_chat_model
 from langchain.tools import tool
 from pydantic import BaseModel, Field
-
-from langchain_project.documents import load_text
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 CHUNK_CHARS = 20_000
@@ -24,7 +20,7 @@ LENGTH_GUIDANCE = {
 
 
 class DocumentSummary(BaseModel):
-    path: str = Field(description="Path of the document, exactly as listed by list_documents.")
+    path: str = Field(description="Name of the document, exactly as listed by list_documents.")
     title: str = Field(description="The document's title, or a short descriptive title if it has none.")
     summary: str = Field(description="Prose summary of the document.")
     key_points: list[str] = Field(description="The most important facts, findings or decisions.")
@@ -51,31 +47,28 @@ def _system_prompt(length: Length, focus: str | None) -> str:
 
 
 def build_agent(
-    documents: list[Path],
+    texts: dict[str, str],
     *,
     model: str | None = None,
     length: Length = "medium",
     focus: str | None = None,
 ):
-    allowed = {str(p): p for p in documents}
-
-    @cache
-    def text_of(path: str) -> str:
-        return load_text(allowed[path])
+    """Build an agent that summarizes `texts`, a mapping of document name to its full text."""
 
     @tool
     def list_documents() -> str:
         """List the documents to summarize, with their size in characters."""
-        return "\n".join(f"{path} ({len(text_of(path)):,} chars)" for path in allowed)
+        return "\n".join(f"{name} ({len(text):,} chars)" for name, text in texts.items())
 
     @tool
     def read_document(path: str, offset: int = 0) -> str:
         """Read a document's text, starting at a character offset. Long documents come back in chunks."""
-        if path not in allowed:
-            return f"Unknown document {path!r}. Use a path from list_documents."
-        text = text_of(path)
+        if path not in texts:
+            return f"Unknown document {path!r}. Use a name from list_documents."
+        text = texts[path]
         if not text:
             return "(This document has no extractable text.)"
+        offset = max(offset, 0)
         chunk = text[offset : offset + CHUNK_CHARS]
         end = offset + len(chunk)
         if end < len(text):
@@ -84,8 +77,8 @@ def build_agent(
 
     chat_model = init_chat_model(
         f"google_genai:{model or os.getenv('GEMINI_MODEL', DEFAULT_MODEL)}",
-        timeout=120,
-        max_retries=3,
+        timeout=60,
+        max_retries=2,
     )
 
     return create_agent(
@@ -97,12 +90,12 @@ def build_agent(
     )
 
 
-def summarize(documents: list[Path], **options) -> SummaryReport:
-    agent = build_agent(documents, **options)
+def summarize(texts: dict[str, str], **options) -> SummaryReport:
+    agent = build_agent(texts, **options)
     result = agent.invoke(
         {"messages": [{"role": "user", "content": "Summarize the documents."}]}
     )
     report: SummaryReport = result["structured_response"]
-    if len(documents) == 1:
+    if len(texts) == 1:
         report.overall_summary = None
     return report

@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Document Summarizer</title>
+  <meta name="description" content="Drop in documents and get clear, structured summaries from a Gemini-powered LangChain agent." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f46e5'/><path d='M9 10h14M9 16h14M9 22h8' stroke='white' stroke-width='2.5' stroke-linecap='round'/></svg>" />
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --surface: #ffffff;
+      --border: #e4e6ef;
+      --text: #161827;
+      --muted: #646a86;
+      --accent: #4f46e5;
+      --accent-soft: #eef0ff;
+      --danger: #c0352b;
+      --danger-soft: #fdeeed;
+      --warn: #8a5a00;
+      --warn-soft: #fff6e0;
+      --radius: 14px;
+      --shadow: 0 1px 2px rgba(22, 24, 39, .04), 0 8px 24px rgba(22, 24, 39, .06);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1117;
+        --surface: #171a23;
+        --border: #262a37;
+        --text: #eceef6;
+        --muted: #9aa0b8;
+        --accent: #8b85ff;
+        --accent-soft: #1f2040;
+        --danger: #ff8a80;
+        --danger-soft: #3a1d1b;
+        --warn: #ffcf70;
+        --warn-soft: #3a2e12;
+        --shadow: none;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    main { max-width: 860px; margin: 0 auto; padding: 48px 20px 80px; }
+    header { margin-bottom: 28px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 40px; height: 40px; border-radius: 11px; background: var(--accent);
+      display: grid; place-items: center; flex: none;
+    }
+    h1 { font-size: 26px; line-height: 1.2; margin: 0; letter-spacing: -.02em; }
+    .tagline { color: var(--muted); margin: 10px 0 0; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px;
+    }
+    .dropzone {
+      border: 2px dashed var(--border); border-radius: 12px; padding: 34px 20px;
+      text-align: center; cursor: pointer; transition: border-color .15s, background .15s;
+    }
+    .dropzone:hover, .dropzone:focus-visible, .dropzone.dragging {
+      border-color: var(--accent); background: var(--accent-soft); outline: none;
+    }
+    .dropzone strong { color: var(--accent); }
+    .dropzone .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
+    .files { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 8px; }
+    .files li {
+      display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+      border: 1px solid var(--border); border-radius: 10px; font-size: 14px;
+    }
+    .files .ext {
+      font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase;
+      background: var(--accent-soft); color: var(--accent); padding: 5px 7px; border-radius: 6px;
+    }
+    .files .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .files .size { color: var(--muted); font-size: 13px; }
+    .icon-btn {
+      border: 0; background: none; color: var(--muted); cursor: pointer;
+      font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 6px;
+    }
+    .icon-btn:hover { color: var(--danger); background: var(--danger-soft); }
+    .options { display: grid; grid-template-columns: auto 1fr; gap: 16px; margin-top: 20px; align-items: end; }
+    @media (max-width: 620px) { .options { grid-template-columns: 1fr; } }
+    label.field-label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; padding: 3px; }
+    .segmented input { position: absolute; opacity: 0; pointer-events: none; }
+    .segmented label {
+      padding: 7px 14px; border-radius: 7px; cursor: pointer; font-size: 14px; color: var(--muted);
+    }
+    .segmented input:checked + label { background: var(--accent); color: #fff; }
+    .segmented input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+    input[type="text"] {
+      width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+      background: transparent; color: inherit; font: inherit;
+    }
+    input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+    .actions { display: flex; align-items: center; gap: 14px; margin-top: 20px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 10px;
+      padding: 11px 20px; font: 600 15px/1 inherit; font-family: inherit; cursor: pointer;
+      background: var(--accent); color: #fff; transition: filter .15s, opacity .15s;
+    }
+    .btn:hover { filter: brightness(1.08); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+    .btn.secondary { background: var(--accent-soft); color: var(--accent); padding: 8px 14px; font-size: 13px; }
+    .status { color: var(--muted); font-size: 14px; }
+    .spinner {
+      width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.4);
+      border-top-color: #fff; animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .banner { border-radius: 12px; padding: 12px 16px; margin-top: 20px; font-size: 14px; }
+    .banner.error { background: var(--danger-soft); color: var(--danger); }
+    .banner.sample { background: var(--warn-soft); color: var(--warn); }
+    .results { margin-top: 28px; display: grid; gap: 16px; }
+    .results-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .results-head h2 { font-size: 18px; margin: 0; }
+    .summary h3 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
+    .summary .source { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .summary p { margin: 12px 0 0; white-space: pre-wrap; }
+    .summary h4 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+    .summary ul { margin: 0; padding-left: 20px; }
+    .summary li { margin: 4px 0; }
+    .summary.overall { border-color: var(--accent); background: var(--accent-soft); }
+    footer { margin-top: 40px; color: var(--muted); font-size: 13px; text-align: center; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 32 32"><path d="M9 10h14M9 16h14M9 22h8" stroke="white" stroke-width="3" stroke-linecap="round" fill="none"/></svg>
+        </div>
+        <h1>Document Summarizer</h1>
+      </div>
+      <p class="tagline">Drop in PDFs, Word files, Markdown or text. An AI agent reads each one in full and gives you a summary with the key points.</p>
+    </header>
+
+    <form id="form" class="card" novalidate>
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choose documents to summarize">
+        <div><strong>Choose files</strong> or drag them here</div>
+        <div class="hint">.pdf, .docx, .md, .txt, .rst · up to 10 files, 4 MB total</div>
+        <input id="file-input" type="file" multiple accept=".pdf,.docx,.md,.markdown,.txt,.rst" hidden />
+      </div>
+      <ul id="file-list" class="files" aria-live="polite"></ul>
+
+      <div class="options">
+        <div>
+          <span class="field-label" id="length-label">Length</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="length-label">
+            <input type="radio" name="length" id="len-short" value="short" /><label for="len-short">Short</label>
+            <input type="radio" name="length" id="len-medium" value="medium" checked /><label for="len-medium">Medium</label>
+            <input type="radio" name="length" id="len-long" value="long" /><label for="len-long">Long</label>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="focus">Focus <span style="font-weight:400">(optional)</span></label>
+          <input type="text" id="focus" maxlength="300" placeholder="e.g. deadlines and action items" />
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="submit" class="btn" type="submit" disabled>
+          <span id="spinner" class="spinner" hidden></span>
+          <span id="submit-label">Summarize</span>
+        </button>
+        <span id="status" class="status" aria-live="polite"></span>
+      </div>
+    </form>
+
+    <div id="error" class="banner error" role="alert" hidden></div>
+
+    <section id="results" class="results" hidden>
+      <div id="sample-banner" class="banner sample" hidden>
+        Sample output: no Gemini API key is configured, so this shows each document's opening text instead of an AI summary.
+      </div>
+      <div class="results-head">
+        <h2>Summaries</h2>
+        <button id="copy" class="btn secondary" type="button">Copy as Markdown</button>
+      </div>
+      <div id="summary-list" class="results"></div>
+    </section>
+
+    <footer>Built with LangChain and Google Gemini.</footer>
+  </main>
+
+  <script>
+    const MAX_FILES = 10;
+    const MAX_BYTES = 4 * 1024 * 1024;
+    const SUPPORTED = [".pdf", ".docx", ".md", ".markdown", ".txt", ".rst"];
+
+    const $ = (id) => document.getElementById(id);
+    const dropzone = $("dropzone"), fileInput = $("file-input"), fileList = $("file-list");
+    const submitBtn = $("submit"), statusEl = $("status"), errorEl = $("error");
+    let files = [];
+    let lastReport = null;
+
+    const ext = (name) => (name.match(/\.[^.]+$/) || [""])[0].toLowerCase();
+    const formatSize = (bytes) => bytes < 1024 ? `${bytes} B`
+      : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+    function el(tag, props = {}, children = []) {
+      const node = document.createElement(tag);
+      Object.assign(node, props);
+      for (const child of [].concat(children)) node.append(child);
+      return node;
+    }
+
+    function showError(message) {
+      errorEl.textContent = message;
+      errorEl.hidden = !message;
+    }
+
+    function addFiles(list) {
+      showError("");
+      for (const file of list) {
+        if (!SUPPORTED.includes(ext(file.name))) {
+          showError(`${file.name} isn't supported. Use ${SUPPORTED.join(", ")}.`);
+          continue;
+        }
+        if (!files.some((f) => f.name === file.name && f.size === file.size)) files.push(file);
+      }
+      if (files.length > MAX_FILES) {
+        files = files.slice(0, MAX_FILES);
+        showError(`Only the first ${MAX_FILES} files were kept.`);
+      }
+      render();
+    }
+
+    function render() {
+      fileList.replaceChildren(...files.map((file, i) => el("li", {}, [
+        el("span", { className: "ext", textContent: ext(file.name).slice(1) || "file" }),
+        el("span", { className: "name", textContent: file.name, title: file.name }),
+        el("span", { className: "size", textContent: formatSize(file.size) }),
+        el("button", {
+          className: "icon-btn", type: "button", textContent: "×",
+          ariaLabel: `Remove ${file.name}`,
+          onclick: () => { files.splice(i, 1); render(); },
+        }),
+      ])));
+      const total = files.reduce((sum, f) => sum + f.size, 0);
+      const tooBig = total > MAX_BYTES;
+      submitBtn.disabled = files.length === 0 || tooBig;
+      statusEl.textContent = tooBig ? `Total size ${formatSize(total)} is over the 4 MB limit.`
+        : files.length ? `${files.length} file${files.length > 1 ? "s" : ""} · ${formatSize(total)}` : "";
+    }
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
+    });
+    fileInput.addEventListener("change", () => { addFiles(fileInput.files); fileInput.value = ""; });
+    for (const type of ["dragenter", "dragover"]) {
+      dropzone.addEventListener(type, (e) => { e.preventDefault(); dropzone.classList.add("dragging"); });
+    }
+    for (const type of ["dragleave", "drop"]) {
+      dropzone.addEventListener(type, (e) => { e.preventDefault(); dropzone.classList.remove("dragging"); });
+    }
+    dropzone.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+
+    function setLoading(loading) {
+      $("spinner").hidden = !loading;
+      $("submit-label").textContent = loading ? "Reading and summarizing…" : "Summarize";
+      submitBtn.disabled = loading || files.length === 0;
+      dropzone.style.pointerEvents = loading ? "none" : "";
+    }
+
+    function renderReport({ sample, report }) {
+      lastReport = report;
+      $("sample-banner").hidden = !sample;
+      const cards = report.documents.map((doc) => el("article", { className: "card summary" }, [
+        el("h3", { textContent: doc.title }),
+        el("div", { className: "source", textContent: doc.path }),
+        el("p", { textContent: doc.summary }),
+        ...(doc.key_points.length ? [
+          el("h4", { textContent: "Key points" }),
+          el("ul", {}, doc.key_points.map((point) => el("li", { textContent: point }))),
+        ] : []),
+      ]));
+      if (report.overall_summary) {
+        cards.push(el("article", { className: "card summary overall" }, [
+          el("h3", { textContent: "Across all documents" }),
+          el("p", { textContent: report.overall_summary }),
+        ]));
+      }
+      $("summary-list").replaceChildren(...cards);
+      $("results").hidden = false;
+      $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function toMarkdown(report) {
+      const parts = report.documents.map((doc) =>
+        `## ${doc.title}\n\n_${doc.path}_\n\n${doc.summary}\n\n` +
+        doc.key_points.map((point) => `- ${point}`).join("\n"));
+      if (report.overall_summary) parts.push(`## Across all documents\n\n${report.overall_summary}`);
+      return parts.join("\n\n");
+    }
+
+    $("copy").addEventListener("click", async () => {
+      if (!lastReport) return;
+      await navigator.clipboard.writeText(toMarkdown(lastReport));
+      $("copy").textContent = "Copied";
+      setTimeout(() => { $("copy").textContent = "Copy as Markdown"; }, 1500);
+    });
+
+    $("form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!files.length) return;
+      showError("");
+      setLoading(true);
+      const body = new FormData();
+      for (const file of files) body.append("files", file, file.name);
+      body.append("length", document.querySelector('input[name="length"]:checked').value);
+      body.append("focus", $("focus").value);
+      try {
+        const response = await fetch("/api/summarize", { method: "POST", body });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const detail = typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.";
+          throw new Error(detail);
+        }
+        renderReport(data);
+      } catch (error) {
+        showError(error.message || "Network error. Please try again.");
+      } finally {
+        setLoading(false);
+        render();
+      }
+    });
+  </script>
+</body>
+</html>

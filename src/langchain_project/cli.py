@@ -4,7 +4,7 @@ import os
 import sys
 
 from langchain_project.agent import DEFAULT_MODEL, SummaryReport, summarize
-from langchain_project.documents import find_documents
+from langchain_project.documents import find_documents, load_text
 
 
 def to_markdown(report: SummaryReport) -> str:
@@ -42,5 +42,6 @@ def main() -> None:
     if not documents:
         sys.exit("No supported documents found.")
 
-    report = summarize(documents, model=args.model, length=args.length, focus=args.focus)
+    texts = {str(path): load_text(path) for path in documents}
+    report = summarize(texts, model=args.model, length=args.length, focus=args.focus)
     print(report.model_dump_json(indent=2) if args.json else to_markdown(report))

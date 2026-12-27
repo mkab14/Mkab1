@@ -13,7 +13,19 @@ uv sync
 export GEMINI_API_KEY="your-key"   # https://aistudio.google.com/apikey
 ```
 
-## Usage
+## Web app
+
+```bash
+uv run uvicorn app:app --reload      # http://127.0.0.1:8000
+```
+
+Upload up to 10 documents (4 MB total), pick a length and an optional focus, and get a
+summary card per document. Without `GEMINI_API_KEY` the app shows clearly labeled sample
+output (each document's opening text) instead of calling Gemini.
+
+`app.py` is the entrypoint the host runs; the FastAPI app lives in `src/langchain_project/web.py`.
+
+## Command line
 
 ```bash
 uv run summarize report.pdf
