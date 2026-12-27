@@ -14,14 +14,22 @@ from langchain_project.agent import (
     is_rate_limit_error,
     summarize,
 )
-from langchain_project.compare import compare
+from langchain_project.compare import (
+    CHUNK_CHARS,
+    MAX_CHUNK_CHARS,
+    MIN_CHUNK_CHARS,
+    compare,
+    max_chars_within,
+    plan_calls,
+)
 from langchain_project.documents import SUPPORTED_SUFFIXES, extract_text, is_supported
 
 # Vercel rejects request bodies over 4.5 MB, so uploads are capped just below that.
 MAX_FILES = 10
 MAX_TOTAL_BYTES = 4 * 1024 * 1024
 MAX_TOTAL_CHARS = 400_000
-MAX_COMPARE_CHARS = 120_000
+# At the shared limit of 12 Gemini calls a minute, 40 calls take about 200 s, inside the host's 300 s limit.
+MAX_COMPARE_CALLS = 40
 MAX_FOCUS_CHARS = 300
 
 INDEX_HTML = Path(__file__).parent / "static" / "index.html"
@@ -120,15 +128,27 @@ def compare_methods(
     files: Annotated[list[UploadFile], File()],
     length: Annotated[Length, Form()] = "medium",
     focus: Annotated[str, Form(max_length=MAX_FOCUS_CHARS)] = "",
+    chunk_chars: Annotated[int, Form()] = CHUNK_CHARS,
 ) -> dict:
-    [(name, text)] = _read_uploads(files, max_files=1).items()
-    if len(text) > MAX_COMPARE_CHARS:
+    if not MIN_CHUNK_CHARS <= chunk_chars <= MAX_CHUNK_CHARS:
         raise HTTPException(
-            413, f"Comparing runs every chunk three times, so keep the document under {MAX_COMPARE_CHARS:,} characters."
+            400, f"Chunk size must be between {MIN_CHUNK_CHARS} and {MAX_CHUNK_CHARS:,} characters."
+        )
+    [(name, text)] = _read_uploads(files, max_files=1).items()
+    calls = plan_calls(text, chunk_chars)
+    if calls > MAX_COMPARE_CALLS:
+        fits = max_chars_within(text, chunk_chars, MAX_COMPARE_CALLS)
+        raise HTTPException(
+            413,
+            f"At {chunk_chars:,} characters per chunk, comparing this {len(text):,}-character document needs "
+            f"about {calls} Gemini calls, more than the {MAX_COMPARE_CALLS} that fit in one request on the free "
+            f"tier. Use a larger chunk size, or a document of at most about {fits:,} characters at this size.",
         )
     sample = not _has_api_key()
     try:
-        comparison = compare(name, text, sample=sample, length=length, focus=focus.strip() or None)
+        comparison = compare(
+            name, text, sample=sample, chunk_chars=chunk_chars, length=length, focus=focus.strip() or None
+        )
     except Exception as error:
         logger.error("Comparison failed: %s", type(error).__name__)
         if is_rate_limit_error(error):

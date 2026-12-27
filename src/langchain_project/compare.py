@@ -15,8 +15,13 @@ from pydantic import BaseModel
 from langchain_project.agent import LENGTH_GUIDANCE, DocumentSummary, Length, make_chat_model
 
 CHUNK_CHARS = 20_000
+MIN_CHUNK_CHARS = 100
+MAX_CHUNK_CHARS = 20_000
 COLLAPSE_CHARS = 3_000
 MAX_CONCURRENCY = 4
+MERGE_WORDS = 150
+# Rough characters per word of a summary, used to predict how many merge rounds a comparison needs.
+CHARS_PER_WORD = 7
 
 Method = Literal["fixed", "recursive", "graph"]
 METHODS: tuple[Method, ...] = ("fixed", "recursive", "graph")
@@ -45,13 +50,18 @@ class Comparison(BaseModel):
     results: list[MethodResult]
 
 
-def fixed_chunks(text: str) -> list[str]:
-    return [text[i : i + CHUNK_CHARS] for i in range(0, len(text), CHUNK_CHARS)]
+def fixed_chunks(text: str, chunk_chars: int = CHUNK_CHARS) -> list[str]:
+    return [text[i : i + chunk_chars] for i in range(0, len(text), chunk_chars)]
 
 
-def recursive_chunks(text: str) -> list[str]:
-    splitter = RecursiveCharacterTextSplitter(chunk_size=CHUNK_CHARS, chunk_overlap=0)
+def recursive_chunks(text: str, chunk_chars: int = CHUNK_CHARS) -> list[str]:
+    splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_chars, chunk_overlap=0)
     return splitter.split_text(text)
+
+
+def chunk_summary_words(chunk_chars: int) -> int:
+    """Per-chunk summary length: about 100 words for large chunks, shrinking so it stays shorter than the chunk."""
+    return max(10, min(100, chunk_chars // 60))
 
 
 def group_summaries(summaries: list[str], limit: int = COLLAPSE_CHARS) -> list[list[str]]:
@@ -76,13 +86,44 @@ def needs_collapse(summaries: list[str]) -> bool:
     return sum(len(s) for s in summaries) > COLLAPSE_CHARS and len(group_summaries(summaries)) > 1
 
 
+def _merge_calls(chunk_count: int, chunk_chars: int) -> int:
+    summaries = ["x" * (chunk_summary_words(chunk_chars) * CHARS_PER_WORD)] * chunk_count
+    calls = 0
+    while needs_collapse(summaries):
+        groups = group_summaries(summaries)
+        calls += len(groups)
+        summaries = ["x" * (MERGE_WORDS * CHARS_PER_WORD)] * len(groups)
+    return calls
+
+
+def plan_calls(text: str, chunk_chars: int = CHUNK_CHARS) -> int:
+    """Estimate the model calls a comparison of `text` makes, before making any."""
+    fixed = len(fixed_chunks(text, chunk_chars))
+    recursive = len(recursive_chunks(text, chunk_chars))
+    per_recursive_method = recursive + _merge_calls(recursive, chunk_chars) + 1
+    return fixed + 1 + 2 * per_recursive_method
+
+
+def max_chars_within(text: str, chunk_chars: int, max_calls: int) -> int:
+    """The longest prefix of `text` whose comparison fits in `max_calls` calls."""
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if plan_calls(text[:mid], chunk_chars) <= max_calls:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
 def _numbered(summaries: list[str]) -> str:
     return "\n\n".join(f"[Part {i}]\n{summary}" for i, summary in enumerate(summaries, 1))
 
 
 class GeminiBackend:
-    def __init__(self, name: str, *, model: str | None, length: Length, focus: str | None):
+    def __init__(self, name: str, *, chunk_chars: int, model: str | None, length: Length, focus: str | None):
         self.name, self.length = name, length
+        self.chunk_words = chunk_summary_words(chunk_chars)
         self.focus = f"\nConcentrate on this focus requested by the user: {focus}" if focus else ""
         self.model = make_chat_model(model)
         self.calls = 0
@@ -103,7 +144,7 @@ class GeminiBackend:
     def summarize_chunks(self, chunks: list[str], first: int = 1, total: int | None = None) -> list[str]:
         total = total or len(chunks)
         return self._batch([
-            f"Summarize this excerpt from {self.name} (part {i} of {total}) in about 100 words. "
+            f"Summarize this excerpt from {self.name} (part {i} of {total}) in at most {self.chunk_words} words. "
             "Keep concrete facts, names, numbers and decisions, and use only what the excerpt says."
             f"{self.focus}\n\n{chunk}"
             for i, chunk in enumerate(chunks, first)
@@ -112,7 +153,7 @@ class GeminiBackend:
     def collapse(self, groups: list[list[str]]) -> list[str]:
         return self._batch([
             f"These are summaries of consecutive parts of {self.name}, in order. Merge them into one "
-            "summary of about 150 words that keeps the most important facts. Use only what they say."
+            f"summary of about {MERGE_WORDS} words that keeps the most important facts. Use only what they say."
             f"{self.focus}\n\n{_numbered(group)}"
             for group in groups
         ])
@@ -135,8 +176,9 @@ class GeminiBackend:
 class SampleBackend:
     """Stands in for Gemini without an API key: extracts sentences instead of summarizing."""
 
-    def __init__(self, name: str, **_):
+    def __init__(self, name: str, *, chunk_chars: int, **_):
         self.name = name
+        self.chunk_limit = chunk_summary_words(chunk_chars) * CHARS_PER_WORD
         self.calls = 0
         self.tokens = 0
         self._lock = threading.Lock()
@@ -155,10 +197,10 @@ class SampleBackend:
         return picked
 
     def summarize_chunks(self, chunks: list[str], first: int = 1, total: int | None = None) -> list[str]:
-        return [self._extract(chunk, 300) for chunk in chunks]
+        return [self._extract(chunk, self.chunk_limit) for chunk in chunks]
 
     def collapse(self, groups: list[list[str]]) -> list[str]:
-        return [self._extract(" ".join(group), 400) for group in groups]
+        return [self._extract(" ".join(group), MERGE_WORDS * CHARS_PER_WORD) for group in groups]
 
     def final(self, summaries: list[str]) -> DocumentSummary:
         summary = self._extract(" ".join(summaries), 600)
@@ -225,11 +267,14 @@ def build_summary_graph(backend):
     return graph.compile()
 
 
-def run_method(method: Method, name: str, text: str, *, sample: bool, **options) -> MethodResult:
-    backend = (SampleBackend if sample else GeminiBackend)(name, **options)
+def run_method(
+    method: Method, name: str, text: str, *, sample: bool, chunk_chars: int, **options
+) -> MethodResult:
+    backend = (SampleBackend if sample else GeminiBackend)(name, chunk_chars=chunk_chars, **options)
     started = time.perf_counter()
 
-    chunks = fixed_chunks(text) if method == "fixed" else recursive_chunks(text)
+    split = fixed_chunks if method == "fixed" else recursive_chunks
+    chunks = split(text, chunk_chars)
     if method == "graph":
         state = build_summary_graph(backend).invoke(
             {"chunks": chunks}, config={"max_concurrency": MAX_CONCURRENCY}
@@ -265,12 +310,15 @@ def compare(
     text: str,
     *,
     sample: bool = False,
+    chunk_chars: int = CHUNK_CHARS,
     model: str | None = None,
     length: Length = "medium",
     focus: str | None = None,
 ) -> Comparison:
-    options = dict(sample=sample, model=model, length=length, focus=focus)
+    if not MIN_CHUNK_CHARS <= chunk_chars <= MAX_CHUNK_CHARS:
+        raise ValueError(f"Chunk size must be between {MIN_CHUNK_CHARS} and {MAX_CHUNK_CHARS:,} characters.")
+    options = dict(sample=sample, chunk_chars=chunk_chars, model=model, length=length, focus=focus)
     with ThreadPoolExecutor(max_workers=len(METHODS)) as pool:
         futures = [pool.submit(run_method, method, name, text, **options) for method in METHODS]
         results = [future.result() for future in futures]
-    return Comparison(path=name, chars=len(text), chunk_chars=CHUNK_CHARS, results=results)
+    return Comparison(path=name, chars=len(text), chunk_chars=chunk_chars, results=results)

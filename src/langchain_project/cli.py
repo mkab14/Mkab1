@@ -10,7 +10,14 @@ from langchain_project.agent import (
     is_rate_limit_error,
     summarize,
 )
-from langchain_project.compare import Comparison, compare
+from langchain_project.compare import (
+    CHUNK_CHARS,
+    MAX_CHUNK_CHARS,
+    MIN_CHUNK_CHARS,
+    Comparison,
+    compare,
+    plan_calls,
+)
 from langchain_project.documents import find_documents, load_text
 
 METHOD_NAMES = {"fixed": "Fixed-size chunks", "recursive": "Recursive", "graph": "Graph (LangGraph)"}
@@ -58,7 +65,15 @@ def main() -> None:
         action="store_true",
         help="Summarize one document with fixed-size chunks, recursive chunking and a LangGraph graph, and compare them.",
     )
+    parser.add_argument(
+        "--chunk-chars",
+        type=int,
+        default=CHUNK_CHARS,
+        help=f"Chunk size for --compare, {MIN_CHUNK_CHARS}-{MAX_CHUNK_CHARS} characters (default: {CHUNK_CHARS}).",
+    )
     args = parser.parse_args()
+    if not MIN_CHUNK_CHARS <= args.chunk_chars <= MAX_CHUNK_CHARS:
+        parser.error(f"--chunk-chars must be between {MIN_CHUNK_CHARS} and {MAX_CHUNK_CHARS}.")
 
     # The Gemini SDK warns about function-call parts on every tool call; they are expected here.
     logging.getLogger("google_genai.types").setLevel(logging.ERROR)
@@ -79,7 +94,10 @@ def main() -> None:
     options = dict(model=args.model, length=args.length, focus=args.focus)
     try:
         if args.compare:
-            comparison = compare(documents[0].name, load_text(documents[0]), **options)
+            text = load_text(documents[0])
+            calls = plan_calls(text, args.chunk_chars)
+            print(f"Comparing with about {calls} Gemini calls (at least {calls * 5} s at 12 calls a minute)…", file=sys.stderr)
+            comparison = compare(documents[0].name, text, chunk_chars=args.chunk_chars, **options)
             print(comparison.model_dump_json(indent=2) if args.json else comparison_to_markdown(comparison))
         else:
             report = summarize({str(path): load_text(path) for path in documents}, **options)
