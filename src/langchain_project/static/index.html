@@ -19,6 +19,9 @@
       --danger-soft: #fdeeed;
       --warn: #8a5a00;
       --warn-soft: #fff6e0;
+      --fixed: #4f46e5;
+      --recursive: #0d9488;
+      --on-method: #ffffff;
       --radius: 14px;
       --shadow: 0 1px 2px rgba(22, 24, 39, .04), 0 8px 24px rgba(22, 24, 39, .06);
     }
@@ -35,6 +38,9 @@
         --danger-soft: #3a1d1b;
         --warn: #ffcf70;
         --warn-soft: #3a2e12;
+        --fixed: #8b85ff;
+        --recursive: #2dd4bf;
+        --on-method: #0f1117;
         --shadow: none;
       }
     }
@@ -126,6 +132,37 @@
     .summary ul { margin: 0; padding-left: 20px; }
     .summary li { margin: 4px 0; }
     .summary.overall { border-color: var(--accent); background: var(--accent-soft); }
+    .mode-row { margin-top: 20px; }
+    .mode-hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+    .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 720px) { .compare-grid { grid-template-columns: 1fr; } }
+    .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--muted); margin-top: 4px; }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+    .swatch.fixed, .bar.fixed { background: var(--fixed); }
+    .swatch.recursive, .bar.recursive { background: var(--recursive); }
+    .chart { display: grid; gap: 14px; margin-top: 18px; }
+    .metric-label { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    .metric-label small { color: var(--muted); font-weight: 400; }
+    .bar-row { display: grid; grid-template-columns: 1fr 86px; align-items: center; gap: 10px; margin: 3px 0; }
+    .bar-track { height: 14px; background: var(--bg); border-radius: 7px; overflow: hidden; }
+    .bar { height: 100%; border-radius: 7px; min-width: 3px; transition: width .5s ease; }
+    .bar-value { font: 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); text-align: right; }
+    .pipeline { margin-top: 20px; display: grid; gap: 8px; font-size: 13px; }
+    .pipeline-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .pipeline-row .name { width: 90px; color: var(--muted); }
+    .step { padding: 3px 9px; border-radius: 999px; color: var(--on-method); font-weight: 600; }
+    .step.fixed { background: var(--fixed); }
+    .step.recursive { background: var(--recursive); }
+    .arrow { color: var(--muted); }
+    .method-tag {
+      display: inline-block; font-size: 12px; font-weight: 600; color: var(--on-method);
+      padding: 3px 9px; border-radius: 999px; margin-bottom: 10px;
+    }
+    .method-tag.fixed { background: var(--fixed); }
+    .method-tag.recursive { background: var(--recursive); }
+    .method-desc { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+    .stat-line { color: var(--muted); font-size: 13px; margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
     footer { margin-top: 40px; color: var(--muted); font-size: 13px; text-align: center; }
     [hidden] { display: none !important; }
   </style>
@@ -149,6 +186,17 @@
         <input id="file-input" type="file" multiple accept=".pdf,.docx,.md,.markdown,.txt,.rst" hidden />
       </div>
       <ul id="file-list" class="files" aria-live="polite"></ul>
+
+      <div class="mode-row">
+        <span class="field-label" id="mode-label">Mode</span>
+        <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
+          <input type="radio" name="mode" id="mode-summarize" value="summarize" checked /><label for="mode-summarize">Summarize</label>
+          <input type="radio" name="mode" id="mode-compare" value="compare" /><label for="mode-compare">Compare methods</label>
+        </div>
+        <p id="mode-hint" class="mode-hint" hidden>
+          Summarizes one document two ways, fixed-size chunks and recursive chunking, and charts how they differ.
+        </p>
+      </div>
 
       <div class="options">
         <div>
@@ -185,6 +233,27 @@
         <button id="copy" class="btn secondary" type="button">Copy as Markdown</button>
       </div>
       <div id="summary-list" class="results"></div>
+    </section>
+
+    <section id="compare-results" class="results" hidden>
+      <div id="compare-sample-banner" class="banner sample" hidden>
+        Sample output: no Gemini API key is configured, so each step extracts sentences instead of calling Gemini.
+        The chunking and call counts are real; the time and token figures are not Gemini's.
+      </div>
+      <div class="results-head">
+        <h2 id="compare-title">Fixed chunks vs recursive</h2>
+        <button id="copy-compare" class="btn secondary" type="button">Copy as Markdown</button>
+      </div>
+      <article class="card">
+        <h3 style="margin:0;font-size:16px">How the two methods compare</h3>
+        <div class="legend">
+          <span><i class="swatch fixed"></i>Fixed-size chunks</span>
+          <span><i class="swatch recursive"></i>Recursive</span>
+        </div>
+        <div id="chart" class="chart"></div>
+        <div id="pipeline" class="pipeline"></div>
+      </article>
+      <div id="compare-cards" class="compare-grid"></div>
     </section>
 
     <footer>Built with LangChain and Google Gemini.</footer>
@@ -246,10 +315,20 @@
       ])));
       const total = files.reduce((sum, f) => sum + f.size, 0);
       const tooBig = total > MAX_BYTES;
-      submitBtn.disabled = files.length === 0 || tooBig;
+      const tooMany = mode() === "compare" && files.length > 1;
+      submitBtn.disabled = files.length === 0 || tooBig || tooMany;
       statusEl.textContent = tooBig ? `Total size ${formatSize(total)} is over the 4 MB limit.`
+        : tooMany ? "Compare methods takes one document. Remove the others to continue."
         : files.length ? `${files.length} file${files.length > 1 ? "s" : ""} · ${formatSize(total)}` : "";
+      $("mode-hint").hidden = mode() !== "compare";
+      $("submit-label").textContent = submitLabel();
     }
+
+    const mode = () => document.querySelector('input[name="mode"]:checked').value;
+    const submitLabel = (loading = false) => mode() === "compare"
+      ? (loading ? "Running both methods…" : "Compare")
+      : (loading ? "Reading and summarizing…" : "Summarize");
+    for (const input of document.querySelectorAll('input[name="mode"]')) input.addEventListener("change", render);
 
     dropzone.addEventListener("click", () => fileInput.click());
     dropzone.addEventListener("keydown", (e) => {
@@ -266,8 +345,9 @@
 
     function setLoading(loading) {
       $("spinner").hidden = !loading;
-      $("submit-label").textContent = loading ? "Reading and summarizing…" : "Summarize";
+      $("submit-label").textContent = submitLabel(loading);
       submitBtn.disabled = loading || files.length === 0;
+      for (const input of document.querySelectorAll('input[name="mode"]')) input.disabled = loading;
       dropzone.style.pointerEvents = loading ? "none" : "";
     }
 
@@ -290,9 +370,97 @@
         ]));
       }
       $("summary-list").replaceChildren(...cards);
+      $("compare-results").hidden = true;
       $("results").hidden = false;
       $("results").scrollIntoView({ behavior: "smooth", block: "start" });
     }
+
+    const METHODS = {
+      fixed: {
+        name: "Fixed-size chunks",
+        desc: "Cuts the text every {chunk} characters, summarizes each piece, then combines all the piece summaries in one step.",
+      },
+      recursive: {
+        name: "Recursive",
+        desc: "Splits at paragraph and sentence boundaries into pieces of up to {chunk} characters, summarizes each, then merges the summaries in rounds until they fit in one final step.",
+      },
+    };
+    const METRICS = [
+      { key: "seconds", label: "Time", unit: "seconds", format: (v) => `${v.toFixed(1)} s` },
+      { key: "model_calls", label: "Model calls", unit: "fewer is cheaper", format: (v) => `${v}` },
+      { key: "tokens", label: "Tokens", unit: "input + output", format: (v) => v.toLocaleString() },
+      { key: "summary_words", label: "Summary length", unit: "words", format: (v) => `${v}` },
+      { key: "chunks", label: "Chunks", unit: "pieces the text was split into", format: (v) => `${v}` },
+    ];
+    let lastComparison = null;
+
+    function renderComparison({ sample, comparison }) {
+      lastComparison = comparison;
+      const chunk = comparison.chunk_chars.toLocaleString();
+      $("compare-sample-banner").hidden = !sample;
+      $("compare-title").textContent = `${comparison.path}: fixed chunks vs recursive`;
+
+      $("chart").replaceChildren(...METRICS.map(({ key, label, unit, format }) => {
+        const max = Math.max(...comparison.results.map((r) => r.stats[key]), 1e-9);
+        return el("div", {}, [
+          el("div", { className: "metric-label" }, [label, " ", el("small", { textContent: `(${unit})` })]),
+          ...comparison.results.map((r) => {
+            const bar = el("div", { className: `bar ${r.method}` });
+            bar.style.width = `${(r.stats[key] / max) * 100}%`;
+            return el("div", { className: "bar-row", title: `${METHODS[r.method].name}: ${format(r.stats[key])}` }, [
+              el("div", { className: "bar-track" }, bar),
+              el("div", { className: "bar-value", textContent: format(r.stats[key]) }),
+            ]);
+          }),
+        ]);
+      }));
+
+      $("pipeline").replaceChildren(
+        el("div", { className: "metric-label" }, ["Model calls per step ", el("small", { textContent: "(chunk summaries → merge rounds → final summary)" })]),
+        ...comparison.results.map((r) => el("div", { className: "pipeline-row" }, [
+          el("span", { className: "name", textContent: METHODS[r.method].name.split(" ")[0] }),
+          ...r.stats.calls_per_step.flatMap((calls, i) => [
+            ...(i ? [el("span", { className: "arrow", textContent: "→" })] : []),
+            el("span", { className: `step ${r.method}`, textContent: calls }),
+          ]),
+        ])),
+      );
+
+      $("compare-cards").replaceChildren(...comparison.results.map(({ method, summary, stats }) =>
+        el("article", { className: "card summary" }, [
+          el("span", { className: `method-tag ${method}`, textContent: METHODS[method].name }),
+          el("p", { className: "method-desc", textContent: METHODS[method].desc.replace("{chunk}", chunk) }),
+          el("h3", { textContent: summary.title }),
+          el("p", { textContent: summary.summary }),
+          ...(summary.key_points.length ? [
+            el("h4", { textContent: "Key points" }),
+            el("ul", {}, summary.key_points.map((point) => el("li", { textContent: point }))),
+          ] : []),
+          el("div", { className: "stat-line", textContent:
+            `${stats.chunks} chunks · ${stats.levels} combine step${stats.levels === 1 ? "" : "s"} · ${stats.model_calls} model calls · ${stats.seconds.toFixed(1)} s` }),
+        ])));
+
+      $("results").hidden = true;
+      $("compare-results").hidden = false;
+      $("compare-results").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function comparisonToMarkdown(comparison) {
+      const header = "| Method | Chunks | Combine steps | Model calls | Tokens | Seconds | Summary words |\n|---|---|---|---|---|---|---|";
+      const rows = comparison.results.map(({ method, stats: s }) =>
+        `| ${METHODS[method].name} | ${s.chunks} | ${s.levels} | ${s.model_calls} | ${s.tokens} | ${s.seconds} | ${s.summary_words} |`);
+      const sections = comparison.results.map(({ method, summary }) =>
+        `## ${METHODS[method].name}: ${summary.title}\n\n${summary.summary}\n\n` +
+        summary.key_points.map((point) => `- ${point}`).join("\n"));
+      return [`# ${comparison.path}: fixed chunks vs recursive`, [header, ...rows].join("\n"), ...sections].join("\n\n");
+    }
+
+    $("copy-compare").addEventListener("click", async () => {
+      if (!lastComparison) return;
+      await navigator.clipboard.writeText(comparisonToMarkdown(lastComparison));
+      $("copy-compare").textContent = "Copied";
+      setTimeout(() => { $("copy-compare").textContent = "Copy as Markdown"; }, 1500);
+    });
 
     function toMarkdown(report) {
       const parts = report.documents.map((doc) =>
@@ -318,14 +486,15 @@
       for (const file of files) body.append("files", file, file.name);
       body.append("length", document.querySelector('input[name="length"]:checked').value);
       body.append("focus", $("focus").value);
+      const comparing = mode() === "compare";
       try {
-        const response = await fetch("/api/summarize", { method: "POST", body });
+        const response = await fetch(comparing ? "/api/compare" : "/api/summarize", { method: "POST", body });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) {
           const detail = typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.";
           throw new Error(detail);
         }
-        renderReport(data);
+        comparing ? renderComparison(data) : renderReport(data);
       } catch (error) {
         showError(error.message || "Network error. Please try again.");
       } finally {

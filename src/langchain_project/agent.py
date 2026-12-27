@@ -46,6 +46,14 @@ def _system_prompt(length: Length, focus: str | None) -> str:
     return prompt
 
 
+def make_chat_model(model: str | None = None):
+    return init_chat_model(
+        f"google_genai:{model or os.getenv('GEMINI_MODEL', DEFAULT_MODEL)}",
+        timeout=60,
+        max_retries=2,
+    )
+
+
 def build_agent(
     texts: dict[str, str],
     *,
@@ -75,14 +83,8 @@ def build_agent(
             chunk += f"\n\n[... {len(text) - end:,} more characters. Call read_document again with offset={end}.]"
         return chunk
 
-    chat_model = init_chat_model(
-        f"google_genai:{model or os.getenv('GEMINI_MODEL', DEFAULT_MODEL)}",
-        timeout=60,
-        max_retries=2,
-    )
-
     return create_agent(
-        model=chat_model,
+        model=make_chat_model(model),
         tools=[list_documents, read_document],
         system_prompt=_system_prompt(length, focus),
         response_format=SummaryReport,

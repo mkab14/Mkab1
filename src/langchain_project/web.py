@@ -7,12 +7,14 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from langchain_project.agent import DocumentSummary, Length, SummaryReport, summarize
+from langchain_project.compare import compare
 from langchain_project.documents import SUPPORTED_SUFFIXES, extract_text, is_supported
 
 # Vercel rejects request bodies over 4.5 MB, so uploads are capped just below that.
 MAX_FILES = 10
 MAX_TOTAL_BYTES = 4 * 1024 * 1024
 MAX_TOTAL_CHARS = 400_000
+MAX_COMPARE_CHARS = 120_000
 MAX_FOCUS_CHARS = 300
 
 INDEX_HTML = Path(__file__).parent / "static" / "index.html"
@@ -51,16 +53,16 @@ def _sample_report(texts: dict[str, str]) -> SummaryReport:
     return SummaryReport(documents=documents)
 
 
-@app.post("/api/summarize")
-def summarize_documents(
-    files: Annotated[list[UploadFile], File()],
-    length: Annotated[Length, Form()] = "medium",
-    focus: Annotated[str, Form(max_length=MAX_FOCUS_CHARS)] = "",
-) -> dict:
+def _has_api_key() -> bool:
+    return bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+
+
+def _read_uploads(files: list[UploadFile], max_files: int = MAX_FILES) -> dict[str, str]:
     if not files:
         raise HTTPException(400, "Upload at least one document.")
-    if len(files) > MAX_FILES:
-        raise HTTPException(400, f"Upload at most {MAX_FILES} documents at a time.")
+    if len(files) > max_files:
+        noun = "document" if max_files == 1 else "documents"
+        raise HTTPException(400, f"Upload at most {max_files} {noun} at a time.")
 
     texts: dict[str, str] = {}
     total_bytes = 0
@@ -83,8 +85,17 @@ def summarize_documents(
         raise HTTPException(413, f"Documents contain too much text; keep it under {MAX_TOTAL_CHARS:,} characters.")
     if not any(texts.values()):
         raise HTTPException(400, "None of the documents contain extractable text.")
+    return texts
 
-    if not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
+
+@app.post("/api/summarize")
+def summarize_documents(
+    files: Annotated[list[UploadFile], File()],
+    length: Annotated[Length, Form()] = "medium",
+    focus: Annotated[str, Form(max_length=MAX_FOCUS_CHARS)] = "",
+) -> dict:
+    texts = _read_uploads(files)
+    if not _has_api_key():
         return {"sample": True, "report": _sample_report(texts).model_dump()}
 
     try:
@@ -93,3 +104,23 @@ def summarize_documents(
         logger.error("Summarization failed: %s", type(error).__name__)
         raise HTTPException(502, "Summarization failed. Gemini may be busy, so try again in a moment.")
     return {"sample": False, "report": report.model_dump()}
+
+
+@app.post("/api/compare")
+def compare_methods(
+    files: Annotated[list[UploadFile], File()],
+    length: Annotated[Length, Form()] = "medium",
+    focus: Annotated[str, Form(max_length=MAX_FOCUS_CHARS)] = "",
+) -> dict:
+    [(name, text)] = _read_uploads(files, max_files=1).items()
+    if len(text) > MAX_COMPARE_CHARS:
+        raise HTTPException(
+            413, f"Comparing runs every chunk twice, so keep the document under {MAX_COMPARE_CHARS:,} characters."
+        )
+    sample = not _has_api_key()
+    try:
+        comparison = compare(name, text, sample=sample, length=length, focus=focus.strip() or None)
+    except Exception as error:
+        logger.error("Comparison failed: %s", type(error).__name__)
+        raise HTTPException(502, "Comparison failed. Gemini may be busy, so try again in a moment.")
+    return {"sample": sample, "comparison": comparison.model_dump()}

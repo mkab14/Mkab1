@@ -4,7 +4,10 @@ import os
 import sys
 
 from langchain_project.agent import DEFAULT_MODEL, SummaryReport, summarize
+from langchain_project.compare import Comparison, compare
 from langchain_project.documents import find_documents, load_text
+
+METHOD_NAMES = {"fixed": "Fixed-size chunks", "recursive": "Recursive"}
 
 
 def to_markdown(report: SummaryReport) -> str:
@@ -17,6 +20,23 @@ def to_markdown(report: SummaryReport) -> str:
     return "\n\n".join(parts)
 
 
+def comparison_to_markdown(comparison: Comparison) -> str:
+    rows = [
+        "| Method | Chunks | Combine steps | Model calls | Tokens | Seconds | Summary words |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    sections = []
+    for result in comparison.results:
+        name, stats, doc = METHOD_NAMES[result.method], result.stats, result.summary
+        rows.append(
+            f"| {name} | {stats.chunks} | {stats.levels} | {stats.model_calls} | {stats.tokens} "
+            f"| {stats.seconds} | {stats.summary_words} |"
+        )
+        points = "\n".join(f"- {point}" for point in doc.key_points)
+        sections.append(f"## {name}: {doc.title}\n\n{doc.summary}\n\n**Key points**\n\n{points}")
+    return "\n\n".join(["\n".join(rows), *sections])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="summarize",
@@ -27,6 +47,11 @@ def main() -> None:
     parser.add_argument("--focus", help="What the summary should concentrate on.")
     parser.add_argument("--model", help=f"Gemini model (default: $GEMINI_MODEL or {DEFAULT_MODEL}).")
     parser.add_argument("--json", action="store_true", help="Print the structured result as JSON.")
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="Summarize one document with fixed-size chunks and with recursive chunking, and compare them.",
+    )
     args = parser.parse_args()
 
     # The Gemini SDK warns about function-call parts on every tool call; they are expected here.
@@ -41,6 +66,15 @@ def main() -> None:
         sys.exit(str(error))
     if not documents:
         sys.exit("No supported documents found.")
+
+    if args.compare:
+        if len(documents) != 1:
+            sys.exit("--compare takes exactly one document.")
+        comparison = compare(
+            documents[0].name, load_text(documents[0]), model=args.model, length=args.length, focus=args.focus
+        )
+        print(comparison.model_dump_json(indent=2) if args.json else comparison_to_markdown(comparison))
+        return
 
     texts = {str(path): load_text(path) for path in documents}
     report = summarize(texts, model=args.model, length=args.length, focus=args.focus)
