@@ -124,7 +124,7 @@ def compare_methods(
     [(name, text)] = _read_uploads(files, max_files=1).items()
     if len(text) > MAX_COMPARE_CHARS:
         raise HTTPException(
-            413, f"Comparing runs every chunk twice, so keep the document under {MAX_COMPARE_CHARS:,} characters."
+            413, f"Comparing runs every chunk three times, so keep the document under {MAX_COMPARE_CHARS:,} characters."
         )
     sample = not _has_api_key()
     try:

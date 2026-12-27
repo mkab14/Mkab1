@@ -21,6 +21,7 @@
       --warn-soft: #fff6e0;
       --fixed: #4f46e5;
       --recursive: #0d9488;
+      --graph: #b45309;
       --on-method: #ffffff;
       --radius: 14px;
       --shadow: 0 1px 2px rgba(22, 24, 39, .04), 0 8px 24px rgba(22, 24, 39, .06);
@@ -40,6 +41,7 @@
         --warn-soft: #3a2e12;
         --fixed: #8b85ff;
         --recursive: #2dd4bf;
+        --graph: #fbbf24;
         --on-method: #0f1117;
         --shadow: none;
       }
@@ -134,13 +136,14 @@
     .summary.overall { border-color: var(--accent); background: var(--accent-soft); }
     .mode-row { margin-top: 20px; }
     .mode-hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
-    .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    @media (max-width: 720px) { .compare-grid { grid-template-columns: 1fr; } }
+    .compare-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    @media (max-width: 820px) { .compare-grid { grid-template-columns: 1fr; } }
     .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--muted); margin-top: 4px; }
     .legend span { display: inline-flex; align-items: center; gap: 6px; }
     .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
     .swatch.fixed, .bar.fixed { background: var(--fixed); }
     .swatch.recursive, .bar.recursive { background: var(--recursive); }
+    .swatch.graph, .bar.graph { background: var(--graph); }
     .chart { display: grid; gap: 14px; margin-top: 18px; }
     .metric-label { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
     .metric-label small { color: var(--muted); font-weight: 400; }
@@ -154,6 +157,7 @@
     .step { padding: 3px 9px; border-radius: 999px; color: var(--on-method); font-weight: 600; }
     .step.fixed { background: var(--fixed); }
     .step.recursive { background: var(--recursive); }
+    .step.graph { background: var(--graph); }
     .arrow { color: var(--muted); }
     .method-tag {
       display: inline-block; font-size: 12px; font-weight: 600; color: var(--on-method);
@@ -161,6 +165,7 @@
     }
     .method-tag.fixed { background: var(--fixed); }
     .method-tag.recursive { background: var(--recursive); }
+    .method-tag.graph { background: var(--graph); }
     .method-desc { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
     .stat-line { color: var(--muted); font-size: 13px; margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
     footer { margin-top: 40px; color: var(--muted); font-size: 13px; text-align: center; }
@@ -194,7 +199,7 @@
           <input type="radio" name="mode" id="mode-compare" value="compare" /><label for="mode-compare">Compare methods</label>
         </div>
         <p id="mode-hint" class="mode-hint" hidden>
-          Summarizes one document two ways, fixed-size chunks and recursive chunking, and charts how they differ.
+          Summarizes one document three ways, with fixed-size chunks, recursive chunking and a LangGraph graph, and charts how they differ.
         </p>
       </div>
 
@@ -241,7 +246,7 @@
         The chunking and call counts are real; the time and token figures are not Gemini's.
       </div>
       <div class="results-head">
-        <h2 id="compare-title">Fixed chunks vs recursive</h2>
+        <h2 id="compare-title">Fixed vs recursive vs graph</h2>
         <button id="copy-compare" class="btn secondary" type="button">Copy as Markdown</button>
       </div>
       <article class="card">
@@ -249,6 +254,7 @@
         <div class="legend">
           <span><i class="swatch fixed"></i>Fixed-size chunks</span>
           <span><i class="swatch recursive"></i>Recursive</span>
+          <span><i class="swatch graph"></i>Graph (LangGraph)</span>
         </div>
         <div id="chart" class="chart"></div>
         <div id="pipeline" class="pipeline"></div>
@@ -326,7 +332,7 @@
 
     const mode = () => document.querySelector('input[name="mode"]:checked').value;
     const submitLabel = (loading = false) => mode() === "compare"
-      ? (loading ? "Running both methods…" : "Compare")
+      ? (loading ? "Running all three methods…" : "Compare")
       : (loading ? "Reading and summarizing…" : "Summarize");
     for (const input of document.querySelectorAll('input[name="mode"]')) input.addEventListener("change", render);
 
@@ -378,13 +384,21 @@
     const METHODS = {
       fixed: {
         name: "Fixed-size chunks",
+        short: "Fixed",
         desc: "Cuts the text every {chunk} characters, summarizes each piece, then combines all the piece summaries in one step.",
       },
       recursive: {
         name: "Recursive",
+        short: "Recursive",
         desc: "Splits at paragraph and sentence boundaries into pieces of up to {chunk} characters, summarizes each, then merges the summaries in rounds until they fit in one final step.",
       },
+      graph: {
+        name: "Graph (LangGraph)",
+        short: "Graph",
+        desc: "Runs the same split, merge and final steps as a LangGraph state graph: one parallel branch per piece, then a merge loop the graph repeats until the summaries fit.",
+      },
     };
+    const TITLE = "fixed vs recursive vs graph";
     const METRICS = [
       { key: "seconds", label: "Time", unit: "seconds", format: (v) => `${v.toFixed(1)} s` },
       { key: "model_calls", label: "Model calls", unit: "fewer is cheaper", format: (v) => `${v}` },
@@ -398,7 +412,7 @@
       lastComparison = comparison;
       const chunk = comparison.chunk_chars.toLocaleString();
       $("compare-sample-banner").hidden = !sample;
-      $("compare-title").textContent = `${comparison.path}: fixed chunks vs recursive`;
+      $("compare-title").textContent = `${comparison.path}: ${TITLE}`;
 
       $("chart").replaceChildren(...METRICS.map(({ key, label, unit, format }) => {
         const max = Math.max(...comparison.results.map((r) => r.stats[key]), 1e-9);
@@ -418,7 +432,7 @@
       $("pipeline").replaceChildren(
         el("div", { className: "metric-label" }, ["Model calls per step ", el("small", { textContent: "(chunk summaries → merge rounds → final summary)" })]),
         ...comparison.results.map((r) => el("div", { className: "pipeline-row" }, [
-          el("span", { className: "name", textContent: METHODS[r.method].name.split(" ")[0] }),
+          el("span", { className: "name", textContent: METHODS[r.method].short }),
           ...r.stats.calls_per_step.flatMap((calls, i) => [
             ...(i ? [el("span", { className: "arrow", textContent: "→" })] : []),
             el("span", { className: `step ${r.method}`, textContent: calls }),
@@ -452,7 +466,7 @@
       const sections = comparison.results.map(({ method, summary }) =>
         `## ${METHODS[method].name}: ${summary.title}\n\n${summary.summary}\n\n` +
         summary.key_points.map((point) => `- ${point}`).join("\n"));
-      return [`# ${comparison.path}: fixed chunks vs recursive`, [header, ...rows].join("\n"), ...sections].join("\n\n");
+      return [`# ${comparison.path}: ${TITLE}`, [header, ...rows].join("\n"), ...sections].join("\n\n");
     }
 
     $("copy-compare").addEventListener("click", async () => {

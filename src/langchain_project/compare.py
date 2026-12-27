@@ -1,11 +1,15 @@
-"""Summarize one document two ways and measure each: fixed-size chunks vs recursive chunking."""
+"""Summarize one document three ways and measure each: fixed-size chunks, recursive chunking and a LangGraph graph."""
 
+import operator
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Literal
+from typing import Annotated, Literal, TypedDict
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Send
 from pydantic import BaseModel
 
 from langchain_project.agent import LENGTH_GUIDANCE, DocumentSummary, Length, make_chat_model
@@ -14,7 +18,8 @@ CHUNK_CHARS = 20_000
 COLLAPSE_CHARS = 3_000
 MAX_CONCURRENCY = 4
 
-Method = Literal["fixed", "recursive"]
+Method = Literal["fixed", "recursive", "graph"]
+METHODS: tuple[Method, ...] = ("fixed", "recursive", "graph")
 
 
 class MethodStats(BaseModel):
@@ -67,6 +72,10 @@ def group_summaries(summaries: list[str], limit: int = COLLAPSE_CHARS) -> list[l
     return groups
 
 
+def needs_collapse(summaries: list[str]) -> bool:
+    return sum(len(s) for s in summaries) > COLLAPSE_CHARS and len(group_summaries(summaries)) > 1
+
+
 def _numbered(summaries: list[str]) -> str:
     return "\n\n".join(f"[Part {i}]\n{summary}" for i, summary in enumerate(summaries, 1))
 
@@ -78,10 +87,12 @@ class GeminiBackend:
         self.model = make_chat_model(model)
         self.calls = 0
         self.tokens = 0
+        self._lock = threading.Lock()
 
     def _count(self, message) -> None:
-        self.calls += 1
-        self.tokens += (message.usage_metadata or {}).get("total_tokens", 0)
+        with self._lock:
+            self.calls += 1
+            self.tokens += (message.usage_metadata or {}).get("total_tokens", 0)
 
     def _batch(self, prompts: list[str]) -> list[str]:
         messages = self.model.batch(prompts, config={"max_concurrency": MAX_CONCURRENCY})
@@ -89,12 +100,13 @@ class GeminiBackend:
             self._count(message)
         return [message.text.strip() for message in messages]
 
-    def summarize_chunks(self, chunks: list[str]) -> list[str]:
+    def summarize_chunks(self, chunks: list[str], first: int = 1, total: int | None = None) -> list[str]:
+        total = total or len(chunks)
         return self._batch([
-            f"Summarize this excerpt from {self.name} (part {i} of {len(chunks)}) in about 100 words. "
+            f"Summarize this excerpt from {self.name} (part {i} of {total}) in about 100 words. "
             "Keep concrete facts, names, numbers and decisions, and use only what the excerpt says."
             f"{self.focus}\n\n{chunk}"
-            for i, chunk in enumerate(chunks, 1)
+            for i, chunk in enumerate(chunks, first)
         ])
 
     def collapse(self, groups: list[list[str]]) -> list[str]:
@@ -127,9 +139,9 @@ class SampleBackend:
         self.name = name
         self.calls = 0
         self.tokens = 0
+        self._lock = threading.Lock()
 
     def _extract(self, text: str, limit: int) -> str:
-        self.calls += 1
         sentences = re.split(r"(?<=[.!?])\s+", " ".join(text.split()))
         picked = ""
         for sentence in sentences:
@@ -137,10 +149,12 @@ class SampleBackend:
                 break
             picked = f"{picked} {sentence}".strip()
         picked = picked[:limit]
-        self.tokens += (len(text) + len(picked)) // 4
+        with self._lock:
+            self.calls += 1
+            self.tokens += (len(text) + len(picked)) // 4
         return picked
 
-    def summarize_chunks(self, chunks: list[str]) -> list[str]:
+    def summarize_chunks(self, chunks: list[str], first: int = 1, total: int | None = None) -> list[str]:
         return [self._extract(chunk, 300) for chunk in chunks]
 
     def collapse(self, groups: list[list[str]]) -> list[str]:
@@ -156,22 +170,80 @@ class SampleBackend:
         )
 
 
+class GraphState(TypedDict, total=False):
+    chunks: list[str]
+    mapped: Annotated[list[tuple[int, str]], operator.add]
+    summaries: list[str]
+    calls_per_step: list[int]
+    summary: DocumentSummary
+
+
+class ChunkTask(TypedDict):
+    index: int
+    chunk: str
+    total: int
+
+
+def build_summary_graph(backend):
+    """Map-reduce as a LangGraph state graph: one branch per chunk, then a merge loop, then the final summary."""
+
+    def fan_out(state: GraphState) -> list[Send]:
+        total = len(state["chunks"])
+        return [
+            Send("summarize_chunk", {"index": i, "chunk": chunk, "total": total})
+            for i, chunk in enumerate(state["chunks"])
+        ]
+
+    def summarize_chunk(task: ChunkTask) -> GraphState:
+        [summary] = backend.summarize_chunks([task["chunk"]], first=task["index"] + 1, total=task["total"])
+        return {"mapped": [(task["index"], summary)]}
+
+    def collect(state: GraphState) -> GraphState:
+        summaries = [summary for _, summary in sorted(state["mapped"])]
+        return {"summaries": summaries, "calls_per_step": [len(summaries)]}
+
+    def route(state: GraphState) -> str:
+        return "collapse" if needs_collapse(state["summaries"]) else "final"
+
+    def collapse(state: GraphState) -> GraphState:
+        summaries = backend.collapse(group_summaries(state["summaries"]))
+        return {"summaries": summaries, "calls_per_step": [*state["calls_per_step"], len(summaries)]}
+
+    def final(state: GraphState) -> GraphState:
+        return {"summary": backend.final(state["summaries"]), "calls_per_step": [*state["calls_per_step"], 1]}
+
+    graph = StateGraph(GraphState)
+    graph.add_node("summarize_chunk", summarize_chunk)
+    graph.add_node("collect", collect)
+    graph.add_node("collapse", collapse)
+    graph.add_node("final", final)
+    graph.add_conditional_edges(START, fan_out, ["summarize_chunk"])
+    graph.add_edge("summarize_chunk", "collect")
+    graph.add_conditional_edges("collect", route, ["collapse", "final"])
+    graph.add_conditional_edges("collapse", route, ["collapse", "final"])
+    graph.add_edge("final", END)
+    return graph.compile()
+
+
 def run_method(method: Method, name: str, text: str, *, sample: bool, **options) -> MethodResult:
     backend = (SampleBackend if sample else GeminiBackend)(name, **options)
     started = time.perf_counter()
 
     chunks = fixed_chunks(text) if method == "fixed" else recursive_chunks(text)
-    summaries = backend.summarize_chunks(chunks)
-    calls_per_step = [len(summaries)]
-    if method == "recursive":
-        while sum(len(s) for s in summaries) > COLLAPSE_CHARS:
-            groups = group_summaries(summaries)
-            if len(groups) == 1:
-                break
-            summaries = backend.collapse(groups)
-            calls_per_step.append(len(summaries))
-    summary = backend.final(summaries)
-    calls_per_step.append(1)
+    if method == "graph":
+        state = build_summary_graph(backend).invoke(
+            {"chunks": chunks}, config={"max_concurrency": MAX_CONCURRENCY}
+        )
+        summary, calls_per_step = state["summary"], state["calls_per_step"]
+    else:
+        summaries = backend.summarize_chunks(chunks)
+        calls_per_step = [len(summaries)]
+        if method == "recursive":
+            while needs_collapse(summaries):
+                summaries = backend.collapse(group_summaries(summaries))
+                calls_per_step.append(len(summaries))
+        summary = backend.final(summaries)
+        calls_per_step.append(1)
 
     return MethodResult(
         method=method,
@@ -198,7 +270,7 @@ def compare(
     focus: str | None = None,
 ) -> Comparison:
     options = dict(sample=sample, model=model, length=length, focus=focus)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(run_method, method, name, text, **options) for method in ("fixed", "recursive")]
+    with ThreadPoolExecutor(max_workers=len(METHODS)) as pool:
+        futures = [pool.submit(run_method, method, name, text, **options) for method in METHODS]
         results = [future.result() for future in futures]
     return Comparison(path=name, chars=len(text), chunk_chars=CHUNK_CHARS, results=results)

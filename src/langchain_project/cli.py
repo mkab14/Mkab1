@@ -13,7 +13,7 @@ from langchain_project.agent import (
 from langchain_project.compare import Comparison, compare
 from langchain_project.documents import find_documents, load_text
 
-METHOD_NAMES = {"fixed": "Fixed-size chunks", "recursive": "Recursive"}
+METHOD_NAMES = {"fixed": "Fixed-size chunks", "recursive": "Recursive", "graph": "Graph (LangGraph)"}
 
 
 def to_markdown(report: SummaryReport) -> str:
@@ -56,7 +56,7 @@ def main() -> None:
     parser.add_argument(
         "--compare",
         action="store_true",
-        help="Summarize one document with fixed-size chunks and with recursive chunking, and compare them.",
+        help="Summarize one document with fixed-size chunks, recursive chunking and a LangGraph graph, and compare them.",
     )
     args = parser.parse_args()
 
