@@ -1,11 +1,14 @@
 import logging
+import math
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
+from langchain_project.access import gemini_quota, require_viewer
 from langchain_project.agent import (
     RATE_LIMIT_MESSAGE,
     DocumentSummary,
@@ -105,16 +108,21 @@ def _read_uploads(files: list[UploadFile], max_files: int = MAX_FILES) -> dict[s
 
 @app.post("/api/summarize")
 def summarize_documents(
+    request: Request,
     files: Annotated[list[UploadFile], File()],
     length: Annotated[Length, Form()] = "medium",
     focus: Annotated[str, Form(max_length=MAX_FOCUS_CHARS)] = "",
 ) -> dict:
+    viewer = require_viewer(request)
     texts = _read_uploads(files)
     if not _has_api_key():
         return {"sample": True, "report": _sample_report(texts).model_dump()}
 
     try:
-        report = summarize(texts, length=length, focus=focus.strip() or None)
+        with gemini_quota.job(viewer):
+            report = summarize(texts, length=length, focus=focus.strip() or None)
+    except HTTPException:
+        raise
     except Exception as error:
         logger.error("Summarization failed: %s", type(error).__name__)
         if is_rate_limit_error(error):
@@ -125,19 +133,24 @@ def summarize_documents(
 
 @app.post("/api/compare")
 def compare_methods(
+    request: Request,
     files: Annotated[list[UploadFile], File()],
     length: Annotated[Length, Form()] = "medium",
     focus: Annotated[str, Form(max_length=MAX_FOCUS_CHARS)] = "",
     chunk_chars: Annotated[int, Form()] = CHUNK_CHARS,
 ) -> dict:
+    viewer = require_viewer(request)
     if not MIN_CHUNK_CHARS <= chunk_chars <= MAX_CHUNK_CHARS:
         raise HTTPException(
             400, f"Chunk size must be between {MIN_CHUNK_CHARS} and {MAX_CHUNK_CHARS:,} characters."
         )
     [(name, text)] = _read_uploads(files, max_files=1).items()
-    calls = plan_calls(text, chunk_chars)
+    # Each method makes about one call per chunk plus a final call; only plan in detail near the limit.
+    calls = 3 * (math.ceil(len(text) / chunk_chars) + 1)
+    if calls <= 2 * MAX_COMPARE_CALLS:
+        calls = plan_calls(text, chunk_chars)
     if calls > MAX_COMPARE_CALLS:
-        fits = max_chars_within(text, chunk_chars, MAX_COMPARE_CALLS)
+        fits = max_chars_within(text[: MAX_COMPARE_CALLS * chunk_chars], chunk_chars, MAX_COMPARE_CALLS)
         raise HTTPException(
             413,
             f"At {chunk_chars:,} characters per chunk, comparing this {len(text):,}-character document needs "
@@ -146,9 +159,12 @@ def compare_methods(
         )
     sample = not _has_api_key()
     try:
-        comparison = compare(
-            name, text, sample=sample, chunk_chars=chunk_chars, length=length, focus=focus.strip() or None
-        )
+        with nullcontext() if sample else gemini_quota.job(viewer):
+            comparison = compare(
+                name, text, sample=sample, chunk_chars=chunk_chars, length=length, focus=focus.strip() or None
+            )
+    except HTTPException:
+        raise
     except Exception as error:
         logger.error("Comparison failed: %s", type(error).__name__)
         if is_rate_limit_error(error):

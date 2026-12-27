@@ -46,6 +46,11 @@ method, so before it starts, Compare estimates the calls it needs and refuses an
 characters at a chunk size of 100, or about 170,000 at 20,000; the error says what fits. If Gemini still
 answers with a rate limit error, the app says so and asks you to try again in a minute.
 
+The summarize and compare routes only run for a signed-in viewer: when published, they verify the
+identity token the hosting gate adds to each request (locally, without `CURSOR_APP_ID`, they run as a
+local viewer). Each server instance runs one Gemini job at a time, and allows 20 per viewer and 60 in
+total per hour.
+
 `app.py` is the entrypoint the host runs; the FastAPI app lives in `src/langchain_project/web.py`.
 
 ## Command line
