@@ -1,5 +1,4 @@
 import argparse
-import logging
 import os
 import sys
 
@@ -53,12 +52,12 @@ def comparison_to_markdown(comparison: Comparison) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="summarize",
-        description="Summarize documents (.txt, .md, .rst, .pdf, .docx) with a Gemini agent.",
+        description="Summarize documents (.txt, .md, .rst, .pdf, .docx) with a Claude agent.",
     )
     parser.add_argument("paths", nargs="+", help="Files or directories to summarize.")
     parser.add_argument("--length", choices=["short", "medium", "long"], default="medium")
     parser.add_argument("--focus", help="What the summary should concentrate on.")
-    parser.add_argument("--model", help=f"Gemini model (default: $GEMINI_MODEL or {DEFAULT_MODEL}).")
+    parser.add_argument("--model", help=f"Claude model (default: $ANTHROPIC_MODEL or {DEFAULT_MODEL}).")
     parser.add_argument("--json", action="store_true", help="Print the structured result as JSON.")
     parser.add_argument(
         "--compare",
@@ -75,11 +74,8 @@ def main() -> None:
     if not MIN_CHUNK_CHARS <= args.chunk_chars <= MAX_CHUNK_CHARS:
         parser.error(f"--chunk-chars must be between {MIN_CHUNK_CHARS} and {MAX_CHUNK_CHARS}.")
 
-    # The Gemini SDK warns about function-call parts on every tool call; they are expected here.
-    logging.getLogger("google_genai.types").setLevel(logging.ERROR)
-
-    if not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
-        sys.exit("Set GEMINI_API_KEY (get one at https://aistudio.google.com/apikey).")
+    if not os.getenv("ANTHROPIC_API_KEY"):
+        sys.exit("Set ANTHROPIC_API_KEY (get one at https://platform.claude.com/settings/keys).")
 
     try:
         documents = find_documents(args.paths)
@@ -96,7 +92,7 @@ def main() -> None:
         if args.compare:
             text = load_text(documents[0])
             calls = plan_calls(text, args.chunk_chars)
-            print(f"Comparing with about {calls} Gemini calls (at least {calls * 5} s at 12 calls a minute)…", file=sys.stderr)
+            print(f"Comparing with about {calls} Claude calls…", file=sys.stderr)
             comparison = compare(documents[0].name, text, chunk_chars=args.chunk_chars, **options)
             print(comparison.model_dump_json(indent=2) if args.json else comparison_to_markdown(comparison))
         else:

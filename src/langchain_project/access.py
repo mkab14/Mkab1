@@ -1,4 +1,4 @@
-"""Who may spend the owner's Gemini quota, and how much of it."""
+"""Who may spend the owner's Claude API credit, and how much of it."""
 
 import os
 import threading
@@ -59,8 +59,8 @@ def require_viewer(request: Request) -> str:
     return str(claims["sub"])
 
 
-class GeminiQuota:
-    """Caps Gemini jobs per viewer and per server instance, and runs one at a time."""
+class ModelQuota:
+    """Caps Claude jobs per viewer and per server instance, and runs one at a time."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -94,4 +94,4 @@ class GeminiQuota:
             self._running.release()
 
 
-gemini_quota = GeminiQuota()
+model_quota = ModelQuota()

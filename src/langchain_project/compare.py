@@ -120,7 +120,7 @@ def _numbered(summaries: list[str]) -> str:
     return "\n\n".join(f"[Part {i}]\n{summary}" for i, summary in enumerate(summaries, 1))
 
 
-class GeminiBackend:
+class ClaudeBackend:
     def __init__(self, name: str, *, chunk_chars: int, model: str | None, length: Length, focus: str | None):
         self.name, self.length = name, length
         self.chunk_words = chunk_summary_words(chunk_chars)
@@ -167,14 +167,14 @@ class GeminiBackend:
         )
         self._count(result["raw"])
         if result["parsed"] is None:
-            raise ValueError("Gemini returned a summary that didn't match the expected format.")
+            raise ValueError("Claude returned a summary that didn't match the expected format.")
         summary: DocumentSummary = result["parsed"]
         summary.path = self.name
         return summary
 
 
 class SampleBackend:
-    """Stands in for Gemini without an API key: extracts sentences instead of summarizing."""
+    """Stands in for Claude without an API key: extracts sentences instead of summarizing."""
 
     def __init__(self, name: str, *, chunk_chars: int, **_):
         self.name = name
@@ -270,7 +270,7 @@ def build_summary_graph(backend):
 def run_method(
     method: Method, name: str, text: str, *, sample: bool, chunk_chars: int, **options
 ) -> MethodResult:
-    backend = (SampleBackend if sample else GeminiBackend)(name, chunk_chars=chunk_chars, **options)
+    backend = (SampleBackend if sample else ClaudeBackend)(name, chunk_chars=chunk_chars, **options)
     started = time.perf_counter()
 
     split = fixed_chunks if method == "fixed" else recursive_chunks

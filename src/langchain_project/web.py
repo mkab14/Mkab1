@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from langchain_project.access import gemini_quota, require_viewer
+from langchain_project.access import model_quota, require_viewer
 from langchain_project.agent import (
     RATE_LIMIT_MESSAGE,
     DocumentSummary,
@@ -31,14 +31,13 @@ from langchain_project.documents import SUPPORTED_SUFFIXES, extract_text, is_sup
 MAX_FILES = 10
 MAX_TOTAL_BYTES = 4 * 1024 * 1024
 MAX_TOTAL_CHARS = 400_000
-# At the shared limit of 12 Gemini calls a minute, 40 calls take about 200 s, inside the host's 300 s limit.
+# Caps the Claude calls (and the spend) of one comparison; at the shared rate limit they take under a minute.
 MAX_COMPARE_CALLS = 40
 MAX_FOCUS_CHARS = 300
 
 INDEX_HTML = Path(__file__).parent / "static" / "index.html"
 
 logger = logging.getLogger(__name__)
-logging.getLogger("google_genai.types").setLevel(logging.ERROR)
 
 app = FastAPI(title="Document Summarizer", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -72,7 +71,7 @@ def _sample_report(texts: dict[str, str]) -> SummaryReport:
 
 
 def _has_api_key() -> bool:
-    return bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+    return bool(os.getenv("ANTHROPIC_API_KEY"))
 
 
 def _read_uploads(files: list[UploadFile], max_files: int = MAX_FILES) -> dict[str, str]:
@@ -119,7 +118,7 @@ def summarize_documents(
         return {"sample": True, "report": _sample_report(texts).model_dump()}
 
     try:
-        with gemini_quota.job(viewer):
+        with model_quota.job(viewer):
             report = summarize(texts, length=length, focus=focus.strip() or None)
     except HTTPException:
         raise
@@ -127,7 +126,7 @@ def summarize_documents(
         logger.error("Summarization failed: %s", type(error).__name__)
         if is_rate_limit_error(error):
             raise HTTPException(429, RATE_LIMIT_MESSAGE)
-        raise HTTPException(502, "Summarization failed. Gemini may be busy, so try again in a moment.")
+        raise HTTPException(502, "Summarization failed. Claude may be busy, so try again in a moment.")
     return {"sample": False, "report": report.model_dump()}
 
 
@@ -154,12 +153,12 @@ def compare_methods(
         raise HTTPException(
             413,
             f"At {chunk_chars:,} characters per chunk, comparing this {len(text):,}-character document needs "
-            f"about {calls} Gemini calls, more than the {MAX_COMPARE_CALLS} that fit in one request on the free "
-            f"tier. Use a larger chunk size, or a document of at most about {fits:,} characters at this size.",
+            f"about {calls} Claude calls, more than the {MAX_COMPARE_CALLS} allowed in one comparison. "
+            f"Use a larger chunk size, or a document of at most about {fits:,} characters at this size.",
         )
     sample = not _has_api_key()
     try:
-        with nullcontext() if sample else gemini_quota.job(viewer):
+        with nullcontext() if sample else model_quota.job(viewer):
             comparison = compare(
                 name, text, sample=sample, chunk_chars=chunk_chars, length=length, focus=focus.strip() or None
             )
@@ -169,5 +168,5 @@ def compare_methods(
         logger.error("Comparison failed: %s", type(error).__name__)
         if is_rate_limit_error(error):
             raise HTTPException(429, RATE_LIMIT_MESSAGE)
-        raise HTTPException(502, "Comparison failed. Gemini may be busy, so try again in a moment.")
+        raise HTTPException(502, "Comparison failed. Claude may be busy, so try again in a moment.")
     return {"sample": sample, "comparison": comparison.model_dump()}
