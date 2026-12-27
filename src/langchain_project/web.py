@@ -6,7 +6,14 @@ from typing import Annotated
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from langchain_project.agent import DocumentSummary, Length, SummaryReport, summarize
+from langchain_project.agent import (
+    RATE_LIMIT_MESSAGE,
+    DocumentSummary,
+    Length,
+    SummaryReport,
+    is_rate_limit_error,
+    summarize,
+)
 from langchain_project.compare import compare
 from langchain_project.documents import SUPPORTED_SUFFIXES, extract_text, is_supported
 
@@ -102,6 +109,8 @@ def summarize_documents(
         report = summarize(texts, length=length, focus=focus.strip() or None)
     except Exception as error:
         logger.error("Summarization failed: %s", type(error).__name__)
+        if is_rate_limit_error(error):
+            raise HTTPException(429, RATE_LIMIT_MESSAGE)
         raise HTTPException(502, "Summarization failed. Gemini may be busy, so try again in a moment.")
     return {"sample": False, "report": report.model_dump()}
 
@@ -122,5 +131,7 @@ def compare_methods(
         comparison = compare(name, text, sample=sample, length=length, focus=focus.strip() or None)
     except Exception as error:
         logger.error("Comparison failed: %s", type(error).__name__)
+        if is_rate_limit_error(error):
+            raise HTTPException(429, RATE_LIMIT_MESSAGE)
         raise HTTPException(502, "Comparison failed. Gemini may be busy, so try again in a moment.")
     return {"sample": sample, "comparison": comparison.model_dump()}

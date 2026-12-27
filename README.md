@@ -26,15 +26,20 @@ output (each document's opening text) instead of calling Gemini.
 Switch the mode to **Compare methods** to summarize one document (up to 120,000 characters) two ways
 and chart how they differ:
 
-- **Fixed-size chunks** cuts the text every 8,000 characters, summarizes each piece, then combines all
+- **Fixed-size chunks** cuts the text every 20,000 characters, summarizes each piece, then combines all
   the piece summaries in one final step.
 - **Recursive** splits at paragraph and sentence boundaries (LangChain's `RecursiveCharacterTextSplitter`)
-  into pieces of up to 8,000 characters, summarizes each, then merges the summaries in rounds until they
+  into pieces of up to 20,000 characters, summarizes each, then merges the summaries in rounds until they
   fit in one final step.
 
 Both run at the same time, and the chart compares time, model calls, tokens, summary length, chunk
 count and model calls per step. Without `GEMINI_API_KEY` the chunking and call counts are real, but each
 step extracts sentences instead of calling Gemini.
+
+Gemini's free tier allows 15 requests a minute, so every model call in a process shares a rate limiter
+of about 12 a minute: bursts wait their turn instead of failing. A comparison of a 120,000-character
+document makes about 17 calls and takes about a minute and a half. If Gemini still answers with a rate
+limit error, the app says so and asks you to try again in a minute.
 
 `app.py` is the entrypoint the host runs; the FastAPI app lives in `src/langchain_project/web.py`.
 

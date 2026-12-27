@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from langchain_project.agent import LENGTH_GUIDANCE, DocumentSummary, Length, make_chat_model
 
-CHUNK_CHARS = 8_000
+CHUNK_CHARS = 20_000
 COLLAPSE_CHARS = 3_000
 MAX_CONCURRENCY = 4
 

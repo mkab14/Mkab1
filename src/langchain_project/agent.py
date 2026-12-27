@@ -5,10 +5,17 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.chat_models import init_chat_model
 from langchain.tools import tool
+from langchain_core.exceptions import ModelRateLimitError
+from langchain_core.rate_limiters import InMemoryRateLimiter
 from pydantic import BaseModel, Field
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 CHUNK_CHARS = 20_000
+RATE_LIMIT_MESSAGE = "Gemini rate limit reached (free tier), try again in a minute."
+
+# Gemini's free tier allows 15 requests a minute per model. Every model call in this process shares
+# this bucket, so at most 2 + 12 calls land in any 60-second window and bursts queue instead of failing.
+GEMINI_RATE_LIMITER = InMemoryRateLimiter(requests_per_second=0.2, check_every_n_seconds=0.1, max_bucket_size=2)
 
 Length = Literal["short", "medium", "long"]
 
@@ -51,7 +58,16 @@ def make_chat_model(model: str | None = None):
         f"google_genai:{model or os.getenv('GEMINI_MODEL', DEFAULT_MODEL)}",
         timeout=60,
         max_retries=2,
+        rate_limiter=GEMINI_RATE_LIMITER,
     )
+
+
+def is_rate_limit_error(error: BaseException | None) -> bool:
+    while error is not None:
+        if isinstance(error, ModelRateLimitError):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 def build_agent(

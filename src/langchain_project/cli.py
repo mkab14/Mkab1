@@ -3,7 +3,13 @@ import logging
 import os
 import sys
 
-from langchain_project.agent import DEFAULT_MODEL, SummaryReport, summarize
+from langchain_project.agent import (
+    DEFAULT_MODEL,
+    RATE_LIMIT_MESSAGE,
+    SummaryReport,
+    is_rate_limit_error,
+    summarize,
+)
 from langchain_project.compare import Comparison, compare
 from langchain_project.documents import find_documents, load_text
 
@@ -67,15 +73,18 @@ def main() -> None:
     if not documents:
         sys.exit("No supported documents found.")
 
-    if args.compare:
-        if len(documents) != 1:
-            sys.exit("--compare takes exactly one document.")
-        comparison = compare(
-            documents[0].name, load_text(documents[0]), model=args.model, length=args.length, focus=args.focus
-        )
-        print(comparison.model_dump_json(indent=2) if args.json else comparison_to_markdown(comparison))
-        return
+    if args.compare and len(documents) != 1:
+        sys.exit("--compare takes exactly one document.")
 
-    texts = {str(path): load_text(path) for path in documents}
-    report = summarize(texts, model=args.model, length=args.length, focus=args.focus)
-    print(report.model_dump_json(indent=2) if args.json else to_markdown(report))
+    options = dict(model=args.model, length=args.length, focus=args.focus)
+    try:
+        if args.compare:
+            comparison = compare(documents[0].name, load_text(documents[0]), **options)
+            print(comparison.model_dump_json(indent=2) if args.json else comparison_to_markdown(comparison))
+        else:
+            report = summarize({str(path): load_text(path) for path in documents}, **options)
+            print(report.model_dump_json(indent=2) if args.json else to_markdown(report))
+    except Exception as error:
+        if is_rate_limit_error(error):
+            sys.exit(RATE_LIMIT_MESSAGE)
+        raise
